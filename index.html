@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f4efe6">
+  <meta name="theme-color" content="#f4efe6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14130f" media="(prefers-color-scheme: dark)">
   <title>SGF Inventory System</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,6 +17,7 @@
       --yellow: #f7d44c; --yellow-soft: #fff1b3; --night: #1c1b17;
       --ok: #23764a; --ok-bg: #e0f1e6; --warn: #b87a00; --warn-ink: #7a5000; --warn-bg: #fff0c2; --bad: #b3372a; --bad-bg: #fbe3df;
       --r-card: 26px; --r-ctl: 14px;
+      color-scheme: light dark;
       --shadow: 0 1px 2px rgba(23,22,15,.05), 0 10px 28px rgba(23,22,15,.07);
       --nav-h: 70px;
     }
@@ -119,7 +121,7 @@
     .donut-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
     .donut { width: 148px; height: 148px; flex: none; }
     .donut .center-n { font-size: 30px; font-weight: 800; fill: var(--ink); }
-    .donut .center-l { font-size: 11px; font-weight: 600; fill: var(--muted); }
+    .donut .center-l { font-size: 12px; font-weight: 600; fill: var(--muted); }
     .legend { flex: 1; min-width: 140px; }
     .legend div { display: flex; align-items: center; gap: 10px; padding: 7px 0; font-weight: 600; font-size: 15px; }
     .legend i { width: 12px; height: 12px; border-radius: 4px; flex: none; }
@@ -238,6 +240,35 @@
     .brand .mark { background: linear-gradient(145deg, #2a281e, var(--ink)); box-shadow: 0 4px 12px rgba(23,22,15,.25); }
 
 
+
+    /* ---------- dark mode: follows the phone / computer setting automatically ---------- */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14130f; --paper: #1f1d17; --ink: #f5f1e6; --muted: #a9a290; --line: #34312a; --soft: #2d2a22; --field: #17160f;
+        --yellow-soft: #3b3412; --night: #0c0b08;
+        --ok: #62d396; --ok-bg: #17301f; --warn: #f2c14e; --warn-ink: #f2c14e; --warn-bg: #3a2e0e; --bad: #ff9486; --bad-bg: #3b1a16;
+        --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
+      }
+      ::placeholder { color: #7d7766; }
+      * { scrollbar-color: #4a463a transparent; }
+      .tab.active, button.primary, .quick button:first-child, button.main, .chips button.chip.sel { background: var(--yellow); color: #17160f; }
+      .tab.active .ic, .quick button:first-child .ic { color: #17160f; }
+      button.primary:hover, button.main:active { background: #ffe27a; }
+      .mark, .brand .mark { background: var(--yellow); color: #17160f; box-shadow: 0 4px 14px rgba(247,212,76,.18); }
+      .chip.active, .night .pill, .night button, #repBanner button.warn { color: #17160f; }
+      .tools-card { color: #17160f; }
+      .night { box-shadow: 0 0 0 1px var(--line); }
+      .night .item-row { border-bottom-color: #2b2922; }
+      .tabs { background: rgba(31,29,23,.9); }
+      .tab.active { box-shadow: 0 6px 18px rgba(247,212,76,.2); }
+      .page h1 { background: linear-gradient(100deg, var(--ink) 55%, var(--yellow)); -webkit-background-clip: text; background-clip: text; }
+      .sk { background: linear-gradient(100deg, #26231c 30%, #34312a 50%, #26231c 70%); background-size: 200% 100%; }
+      select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23f5f1e6' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+      .res:hover { background: rgba(247,212,76,.07); }
+      .dot.add { background: #6aa7ff; }
+      #lock .box { box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgba(0,0,0,.5); }
+      button:hover { background: #3a362b; }
+    }
     /* ---------- printing: only the labels ---------- */
     #labels { display: flex; flex-wrap: wrap; margin-top: 12px; --tt: 12pt; --hh: 7.5pt; }
     #labels.size-s { --tt: 9pt; --hh: 6pt; }
@@ -266,7 +297,7 @@
     #lock button { width: 100%; margin: 0; }
     #lock .err { color: var(--bad); font-weight: 700; font-size: 14px; margin: 0 0 12px; line-height: 1.45; }
     #lock .err:empty { display: none; }
-    .brand .lockbtn { margin: 0 0 0 auto; padding: 9px 14px; min-height: 0; font-size: 13px; }
+    .brand .lockbtn { margin: 0 0 0 auto; padding: 9px 14px; min-height: 40px; font-size: 13px; }
     .recent .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
     .late { color: var(--bad); font-weight: 700; }
     @page { size: A4; margin: 8mm; }
@@ -390,7 +421,7 @@
               <h3>Usage report</h3>
               <p class="muted">How many were taken, and how long the stock lasts at that pace.</p>
               <div class="row">
-                <select id="uDays" style="width:auto;margin:0">
+                <select id="uDays" aria-label="Usage period" style="width:auto;margin:0">
                   <option value="7">Last 7 days</option>
                   <option value="30" selected>Last 30 days</option>
                   <option value="90">Last 90 days</option>
@@ -454,7 +485,7 @@
             </div>
             <div class="row">
               <span class="muted">Tag on location labels:</span>
-              <select id="locTag" class="size-pick" onchange="setLocTag()">
+              <select id="locTag" aria-label="Tag on location labels" class="size-pick" onchange="setLocTag()">
                 <option value="auto" selected>Auto (from the name)</option>
                 <option value="Rack">Rack</option>
                 <option value="Drawer">Drawer</option>
@@ -465,7 +496,7 @@
               </select>
             </div>
             <div class="row">
-              <select id="labelSize" class="size-pick" onchange="setLabelSize()">
+              <select id="labelSize" aria-label="Label size" class="size-pick" onchange="setLabelSize()">
                 <option value="s">Small (3.8 cm)</option>
                 <option value="m" selected>Medium (5.5 cm)</option>
                 <option value="l">Large (8.5 cm)</option>
