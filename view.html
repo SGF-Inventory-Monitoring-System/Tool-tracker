@@ -3,17 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4efe6">
+  <meta name="theme-color" content="#f4efe6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14130f" media="(prefers-color-scheme: dark)">
   <title>SGF Inventory System</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <script src="config.js"></script>
   <style>
     :root {
       --bg: #f4efe6; --paper: #fffdf8; --ink: #17160f; --muted: #6a655a; --line: #e6dfcf; --soft: #efe8d9; --field: #fbf8f1;
       --yellow: #f7d44c; --yellow-soft: #fff1b3;
       --ok: #23764a; --ok-bg: #e0f1e6; --warn-ink: #7a5000; --warn-bg: #fff0c2; --bad: #b3372a; --bad-bg: #fbe3df;
+      color-scheme: light dark;
       --shadow: 0 1px 2px rgba(23,22,15,.05), 0 10px 28px rgba(23,22,15,.07);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -58,6 +62,14 @@
     .err { background: var(--bad-bg); color: var(--bad); font-weight: 700; margin: 12px 0; padding: 13px 16px; border-radius: 16px; font-size: 17px; }
     .foot { margin-top: 18px; text-align: center; color: var(--muted); font-size: 16px; }
     a.loc { color: var(--ink); font-weight: 700; text-decoration-color: var(--yellow); text-decoration-thickness: 3px; text-underline-offset: 3px; }
+    .net-bar { border-radius: 18px; padding: 12px 16px; margin: 0 0 12px; font-size: 16px; font-weight: 600; line-height: 1.4; animation: rise .3s both; }
+    .net-bar.warn { background: var(--warn-bg); color: var(--warn-ink); }
+    .net-bar.bad { background: var(--bad-bg); color: var(--bad); }
+    .net-bar.ok { background: var(--ok-bg); color: var(--ok); }
+    .net-bar button { width: auto; min-height: 44px; margin: 8px 8px 0 0; padding: 8px 18px; font-size: 16px; }
+    .done .tick.wait { background: var(--warn-bg); color: var(--warn-ink); font-size: 40px; }
+    .install { text-align: center; font-size: 15px; color: var(--muted); margin-top: 10px; }
+    a.loc, #content a:not(.btn) { display: inline-block; padding: 8px 2px; }
     .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
     .chips button.chip { width: auto; min-width: 0; min-height: 52px; margin: 0; padding: 10px 18px; font-size: 18px; font-weight: 700; }
     .chips button.chip.sel { background: var(--ink); color: #fff; }
@@ -86,6 +98,22 @@
     .mark { background: linear-gradient(145deg, #2a281e, var(--ink)); box-shadow: 0 4px 12px rgba(23,22,15,.25); }
     @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
+    /* dark mode: follows the phone setting automatically */
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14130f; --paper: #1f1d17; --ink: #f5f1e6; --muted: #a9a290; --line: #34312a; --soft: #2d2a22; --field: #17160f;
+        --yellow-soft: #3b3412;
+        --ok: #62d396; --ok-bg: #17301f; --warn-ink: #f2c14e; --warn-bg: #3a2e0e; --bad: #ff9486; --bad-bg: #3b1a16;
+        --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 28px rgba(0,0,0,.35);
+      }
+      ::placeholder { color: #7d7766; }
+      button.main, .chips button.chip.sel { background: var(--yellow); color: #17160f; }
+      button.main:active { background: #ffe27a; }
+      button:active { background: #3a362b; }
+      .mark { background: var(--yellow); color: #17160f; box-shadow: 0 4px 14px rgba(247,212,76,.18); }
+      .badge { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+    }
+
     @media (min-width: 700px) {
       body { font-size: 20px; }
       .wrap { max-width: 640px; }
@@ -101,6 +129,7 @@
     <div class="mark" aria-hidden="true">SGF</div>
     <div><b>SGF Inventory System</b><span>Tools, items and supplies</span></div>
   </header>
+  <div id="net" aria-live="polite"></div>
   <div id="content" class="card">Sandali lang...</div>
   <div id="foot" class="foot"></div>
 </div>
@@ -117,10 +146,18 @@
       return el;
     }
 
-    // A write carries a request id. If the signal drops and the person taps again, the same id
-    // is sent, so the server does it only once (no double borrow, no double take).
+    // ===== Offline layer =====
+    // The phone keeps a copy of the stock list. With no signal the page still opens and shows it, and
+    // hiram / isauli / kuha / report are saved on the phone and sent by themselves when the signal is back.
+    const READ_FNS = new Set(['getTool', 'getItem', 'getLocation', 'getStock', 'listLocations', 'getStaff']);
+    const QUEUE_FNS = new Set(['borrowTool', 'returnTool', 'takeConsumable', 'reportProblem']);
     const WRITE_FNS = new Set(['borrowTool', 'returnTool', 'takeConsumable', 'undoTake', 'undoBorrow', 'undoReturn', 'reportProblem']);
+    const KEEP_MS = 6 * 3600 * 1000;      // the server remembers a request id this long, so older ones are not sent blindly
     const pendingRid = {};
+
+    function lsGet(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (_) { return d; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (_) { return false; } }
+
     function newRid() {
       const a = new Uint8Array(12);
       if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a);
@@ -128,20 +165,201 @@
       return 'r' + Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
     }
 
+    function netError(msg) { const e = new Error(msg || 'Failed to fetch'); e.net = true; return e; }
+
+    // One request. Any failure to get an answer (no signal, too slow, bad reply) is a "net" error.
+    async function post(body, ms) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), ms);
+      let data;
+      try {
+        const res = await fetch(GAS_URL, {
+          method: 'POST', redirect: 'follow', signal: ctl.signal,
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) throw netError('Server HTTP ' + res.status);
+        data = await res.json();
+      } catch (e) {
+        throw e && e.net ? e : netError();
+      } finally { clearTimeout(timer); }
+      if (!data.ok && data.rpcError) throw new Error(data.rpcError);
+      return data.result;
+    }
+
+    // --- the copy kept on the phone ---
+    let snap = lsGet('sgf_snap', null);        // { t, stock, locations, names }
+    let snapBusy = false, servedOffline = false, justSent = false;
+
+    async function refreshSnap(force) {
+      if (snapBusy || lsGet('sgf_queue', []).length) return;
+      if (!force && snap && Date.now() - snap.t < 5 * 60000) return;
+      snapBusy = true;
+      try {
+        const [stock, locations, staff] = await Promise.all([
+          post({ fn: 'getStock', args: [] }, 12000), post({ fn: 'listLocations', args: [] }, 12000), post({ fn: 'getStaff', args: [] }, 12000)]);
+        snap = { t: Date.now(), stock: stock, locations: locations, names: (staff && staff.names) || [] };
+        lsSet('sgf_snap', snap);
+      } catch (_) { /* keep the old copy */ } finally { snapBusy = false; }
+    }
+
+    const keyOf = x => String(x || '').trim().toLowerCase();
+
+    function offlineRead(fn, args) {
+      if (!snap) return undefined;
+      const st = snap.stock, a = String(args[0] || '').trim(), up = a.toUpperCase(), lo = a.toLowerCase();
+      if (fn === 'getStock') return st;
+      if (fn === 'getStaff') return { names: snap.names || [] };
+      if (fn === 'listLocations') {
+        return (snap.locations || []).map(l => ({
+          id: l.id, name: l.name,
+          items: st.items.filter(i => keyOf(i.location) === keyOf(l.name)).length,
+          tools: st.tools.filter(t => keyOf(t.location) === keyOf(l.name)).length
+        }));
+      }
+      if (fn === 'getTool') {
+        const t = st.tools.find(x => String(x.id).toUpperCase() === up);
+        if (!t) return { found: false };
+        return { found: true, id: t.id, name: t.name, status: t.status || 'Available', borrower: t.borrower || '', location: t.location || '',
+                 locationId: t.locationId || '', since: t.since || '', ageMin: null };
+      }
+      if (fn === 'getItem') {
+        const i = st.items.find(x => String(x.id).toUpperCase() === up);
+        if (!i) return { found: false };
+        return { found: true, id: i.id, name: i.name, qty: i.qty, type: i.type, min: i.min, location: i.location || '', locationId: i.locationId || '' };
+      }
+      if (fn === 'getLocation') {
+        const l = (snap.locations || []).find(x => String(x.id).toUpperCase() === up || keyOf(x.name) === lo);
+        if (!l) return { found: false };
+        return {
+          found: true, id: l.id, name: l.name,
+          items: st.items.filter(i => keyOf(i.location) === keyOf(l.name)).map(i => ({ id: i.id, name: i.name, qty: i.qty, type: i.type, min: i.min }))
+            .sort((x, y) => x.name.toLowerCase() < y.name.toLowerCase() ? -1 : 1),
+          tools: st.tools.filter(t => keyOf(t.location) === keyOf(l.name)).map(t => ({ id: t.id, name: t.name, status: t.status || 'Available', borrower: t.borrower || '' }))
+        };
+      }
+      return undefined;
+    }
+
+    // What the server will do with a name: match the staff list, otherwise "Bisita: ...".
+    function shownName(who) {
+      who = String(who || '').trim().replace(/\s+/g, ' ');
+      const names = (snap && snap.names) || [];
+      const hit = names.find(n => keyOf(n) === keyOf(who));
+      if (hit) return hit;
+      return names.length && who ? 'Bisita: ' + who.replace(/^bisita:\s*/i, '') : who;
+    }
+
+    // Saved actions change the phone's copy right away, so the page matches what the person just did.
+    function applyLocal(fn, args) {
+      if (!snap) return;
+      const st = snap.stock, id = String(args[0] || '').toUpperCase();
+      if (fn === 'borrowTool') {
+        const t = st.tools.find(x => String(x.id).toUpperCase() === id);
+        if (t) { t.status = 'Borrowed'; t.borrower = shownName(args[1]); t.since = new Date().toISOString(); }
+      } else if (fn === 'returnTool') {
+        const t = st.tools.find(x => String(x.id).toUpperCase() === id);
+        const l = (snap.locations || []).find(x => String(x.id).toUpperCase() === String(args[1] || '').toUpperCase() || keyOf(x.name) === keyOf(args[1]));
+        if (t && l) { t.status = 'Available'; t.borrower = ''; t.since = ''; t.location = l.name; t.locationId = l.id; }
+      } else if (fn === 'takeConsumable') {
+        const i = st.items.find(x => String(x.id).toUpperCase() === id);
+        if (i) i.qty = Math.max(0, i.qty - (parseInt(args[1], 10) || 0));
+      }
+      lsSet('sgf_snap', snap);
+    }
+
+    // --- saved actions waiting for signal ---
+    let flushing = false, flushTimer = null;
+
+    function enqueue(fn, args, rid) {
+      const q = lsGet('sgf_queue', []);
+      q.push({ fn: fn, args: args, rid: rid || newRid(), at: Date.now(), label: about || '' });
+      if (!lsSet('sgf_queue', q)) throw netError();
+      applyLocal(fn, args);
+      renderNet();
+      scheduleFlush(15000);
+      return { ok: true, queued: true, msg: 'Naka-save sa phone.' };
+    }
+
+    function scheduleFlush(ms) { clearTimeout(flushTimer); flushTimer = setTimeout(flushQueue, ms || 20000); }
+
+    function failedItem(it, msg, local) {
+      const f = lsGet('sgf_failed', []);
+      f.push({ label: it.label || it.fn, msg: msg, local: !!local, at: Date.now() });
+      lsSet('sgf_failed', f.slice(-10));
+    }
+
+    async function flushQueue() {
+      if (flushing) return;
+      const q = lsGet('sgf_queue', []);
+      if (!q.length) return;
+      flushing = true;
+      let sent = 0;
+      try {
+        while (q.length) {
+          const it = q[0];
+          if (Date.now() - it.at > KEEP_MS) { failedItem(it, 'Luma na ito (higit 6 oras) kaya hindi ipinadala. Sabihin sa admin.', true); q.shift(); lsSet('sgf_queue', q); continue; }
+          try {
+            const r = await post({ fn: it.fn, args: it.args, rid: it.rid, at: it.at }, 20000);
+            const dup = it.fn === 'borrowTool' && r && r.ok === false && /^Already borrowed by (.+)\.$/i.exec(r.msg || '') &&
+                        keyOf(/^Already borrowed by (.+)\.$/i.exec(r.msg)[1]).replace(/^bisita:\s*/, '') === keyOf(it.args[1]);
+            if (r && r.ok === false && !dup) failedItem(it, r.msg);
+            sent++;
+          } catch (e) {
+            if (e.net) break;                   // still no signal: keep it and try later
+            failedItem(it, e.message);          // the server refused it: tell the person
+          }
+          q.shift(); lsSet('sgf_queue', q);
+        }
+      } finally { flushing = false; }
+      if (q.length) scheduleFlush(); else if (sent) { justSent = true; setTimeout(() => { justSent = false; renderNet(); }, 6000); await refreshSnap(true); }
+      renderNet();
+    }
+
+    function renderNet() {
+      const el = document.getElementById('net');
+      if (!el) return;
+      el.innerHTML = '';
+      const bar = (cls, text, ...btns) => { const d = h('div', { className: 'net-bar ' + cls, textContent: text }); btns.forEach(b => d.append(document.createElement('br'), b)); el.append(d); };
+      const q = lsGet('sgf_queue', []);
+      if (servedOffline && snap) {
+        const m = Math.floor((Date.now() - snap.t) / 60000);
+        bar('warn', 'Walang signal. Ito ang huling nakita (' + (m < 2 ? 'ngayon lang' : ago(m)) + '). Puwede ka pa ring humiram o kumuha - ipapadala ito pagbalik ng signal.');
+      }
+      if (q.length) bar('warn', 'May ' + q.length + ' na naka-save sa phone na hindi pa naipapadala.', button('Ipadala ngayon', 'small', () => flushQueue()));
+      lsGet('sgf_failed', []).forEach((f, i) => bar('bad', 'Hindi natuloy: ' + f.label + ' - ' + (f.local ? f.msg : tl(f.msg)),
+        button('OK', 'small', () => { const all = lsGet('sgf_failed', []); all.splice(i, 1); lsSet('sgf_failed', all); renderNet(); })));
+      if (justSent && !q.length) bar('ok', 'Naipadala na ang mga naka-save. Salamat!');
+    }
+
+    function setOffline(v) {
+      if (servedOffline === v) { if (v) renderNet(); return; }
+      servedOffline = v;
+      renderNet();
+      if (!v) flushQueue();
+    }
+
     async function callServer(fn, ...args) {
       const key = fn + '|' + JSON.stringify(args);
       const body = { fn, args };
       if (WRITE_FNS.has(fn)) body.rid = pendingRid[key] || (pendingRid[key] = newRid());
-      const res = await fetch(GAS_URL, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(body)
-      });
-      const data = await res.json();
-      delete pendingRid[key];
-      if (!data.ok && data.rpcError) throw new Error(data.rpcError);
-      return data.result;
+      const isRead = READ_FNS.has(fn);
+      try {
+        const out = await post(body, isRead && snap ? 5000 : 20000);
+        delete pendingRid[key];
+        if (isRead) setOffline(false);
+        return out;
+      } catch (e) {
+        if (!e.net) { delete pendingRid[key]; throw e; }          // the server answered with an error
+        if (isRead) {
+          const d = offlineRead(fn, args);
+          if (d !== undefined) { setOffline(true); return d; }
+        } else if (QUEUE_FNS.has(fn)) {
+          delete pendingRid[key];
+          return enqueue(fn, args, body.rid);
+        }
+        throw e;
+      }
     }
 
     // Server messages are in English. Staff always see them in Tagalog, in plain words.
@@ -199,6 +417,7 @@
       btn.disabled = true; btn.textContent = 'Sandali lang...';
       try {
         const r = await callServer(fn, ...args);
+        if (r && r.queued) { queuedScreen(); return; }
         if (!r.ok) { btn.disabled = false; btn.textContent = label; errorLine(tl(r.msg)); return; }
         onOk(r);
       } catch (e) {
@@ -256,6 +475,16 @@
     function sameName(a, b) {
       const clean = x => String(x || '').replace(/^bisita:\s*/i, '').trim().toLowerCase();
       return !!clean(a) && clean(a) === clean(b);
+    }
+
+    // Shown when there was no signal: the action is saved on the phone and sent later.
+    function queuedScreen() {
+      box.innerHTML = '';
+      box.append(h('div', { className: 'done' },
+        h('div', { className: 'tick wait', textContent: '\u23F3' }),
+        h('div', { className: 'big', textContent: 'Naka-save sa phone' }),
+        h('div', { className: 'muted', textContent: 'Walang signal ngayon. Ipapadala ito pagbalik ng signal - hindi mo na kailangang ulitin.' })),
+        button('Bumalik', 'small', () => location.reload()));
     }
 
     // Green "done" screen. undo = { label, fn } runs once, then back() reloads the page content.
@@ -473,13 +702,26 @@
     }
 
     // ----- "May problema?" footer and the Ipaalam sa admin form -----
+    let installEvt = null;
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; renderFoot(); });
+    window.addEventListener('appinstalled', () => { installEvt = null; renderFoot(); });
+
     function renderFoot() {
       const f = document.getElementById('foot');
       f.innerHTML = '';
       f.append(button('May problema? Ipaalam sa admin', 'small', openReport));
       f.append(h('div', { textContent: CONTACT ? 'O tawagan si ' + CONTACT : '' }));
+      if (!standalone) {
+        if (installEvt) {
+          f.append(button('Ilagay sa home screen', 'small', async () => { installEvt.prompt(); try { await installEvt.userChoice; } catch (_) {} installEvt = null; renderFoot(); }));
+        } else if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+          f.append(h('div', { className: 'install', textContent: 'Para bumukas kahit walang signal: i-tap ang Share, tapos "Add to Home Screen".' }));
+        }
+      }
     }
 
+    // ----- "Ipaalam sa admin" form -----
     async function openReport() {
       const names = await staffNames();
       box.innerHTML = '';
@@ -504,8 +746,14 @@
       box.append(button('Bumalik', 'small', () => location.reload()));
     }
 
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    window.addEventListener('online', () => flushQueue());
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') flushQueue(); });
+
     async function init() {
       renderFoot();
+      renderNet();
+      flushQueue();
       if (!GAS_URL || GAS_URL.includes('PASTE_YOUR')) {
         box.textContent = 'Hindi pa naka-set ang backend URL sa config.js.';
         return;
@@ -516,6 +764,7 @@
         else if (params.has('search')) await initSearch();
         else if (params.get('id')) await showTool(params.get('id'));
         else box.textContent = 'Mag-scan ng QR code ng tool, lokasyon o item.';
+        refreshSnap();
       } catch (err) {
         box.textContent = tl(err.message || err);
         renderFoot();
