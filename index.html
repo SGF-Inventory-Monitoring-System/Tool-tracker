@@ -71,6 +71,10 @@
     .row input { margin: 0; }
     .row button.step { min-width: 46px; width: 46px; padding: 0; font-size: 22px; font-weight: 700; }
     input.qty { width: 84px; text-align: center; font-weight: 700; }
+    .unit { font-weight: 700; font-size: 13px; color: var(--muted, #6b6552); }
+    .badge-bad { display: inline-block; background: var(--bad, #c0392b); color: #fff; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; margin-left: 6px; vertical-align: middle; }
+    .flagbar { background: #fff3cd; border: 1px solid #e6c34a; border-radius: 12px; padding: 10px 12px; margin: 8px 0; color: #4a3b00; }
+    .flagbar.bad { background: #fde7e4; border-color: #e3a49b; color: #6b1a10; }
     select.size-pick, select.type { width: auto; margin: 0 6px 8px 0; }
     .chip { background: var(--soft); }
     .chip.active { background: var(--yellow); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ink); }
@@ -598,7 +602,7 @@
     let PIN = '';
     try { PIN = localStorage.getItem('sgf_pin') || ''; } catch (_) {}
     const WRITE_FNS = new Set(['borrowTool', 'returnTool', 'takeConsumable', 'undoTake', 'undoBorrow', 'undoReturn', 'reportProblem',
-      'addTool', 'addItem', 'restock', 'moveItem', 'moveTool', 'setLocation', 'applyCount', 'addStaff', 'addLocation']);
+      'addTool', 'addItem', 'restock', 'moveItem', 'moveTool', 'setLocation', 'applyCount', 'addStaff', 'addLocation', 'reportLow', 'setCondition', 'clearFlag']);
     const pendingRid = {};   // same tap retried after a network failure -> same request id -> server does it once
 
     function newRid() {
@@ -719,13 +723,36 @@
       input.focus();
     }
 
+    // ----- Units: pcs/box are whole numbers; kg, g, L, mL, m may have decimals -----
+    const UNITS = ['pcs', 'box', 'pack', 'set', 'roll', 'bottle', 'pair', 'bag', 'sack', 'can', 'kg', 'g', 'L', 'mL', 'm'];
+    const isDecUnit = u => ['kg', 'g', 'L', 'mL', 'm'].includes(u);
+    const qtyText = (n, u) => String(n) + ' ' + (u || 'pcs');
+    function unitSelect(value) {
+      const s = h('select', { className: 'size-pick', title: 'Unit' });
+      s.setAttribute('aria-label', 'Unit');
+      UNITS.forEach(u => s.append(h('option', { value: u, textContent: u === 'pcs' ? 'pcs (piraso)' : u === 'kg' ? 'kg (timbang)' : u })));
+      s.value = UNITS.includes(value) ? value : 'pcs';
+      return s;
+    }
+    // Number box that follows the chosen unit: decimals only for weight, volume and length.
+    function qtyInput(unit, props) {
+      return h('input', Object.assign({ type: 'number', min: '0', step: isDecUnit(unit) ? 'any' : '1', inputMode: isDecUnit(unit) ? 'decimal' : 'numeric' }, props || {}));
+    }
+    function bindUnit(sel, ...inputs) {
+      const sync = () => inputs.forEach(i => { i.step = isDecUnit(sel.value) ? 'any' : '1'; i.inputMode = isDecUnit(sel.value) ? 'decimal' : 'numeric'; });
+      sel.addEventListener('change', sync);
+      sync();
+    }
+
     // - / + / number / Save for an item's quantity. -/+ save by themselves after a short pause.
-    function qtyEditor(itemId, startQty, after) {
-      const qty = h('input', { type: 'number', min: '0', value: String(startQty), className: 'qty' });
+    function qtyEditor(itemId, startQty, after, unit) {
+      const dec = isDecUnit(unit);
+      const qty = qtyInput(unit, { value: String(startQty), className: 'qty' });
       let timer = null;
       const commit = () => act('setItemQuantity', [itemId, qty.value], after);
       const bump = d => {
-        qty.value = String(Math.max(0, (parseInt(qty.value, 10) || 0) + d));
+        const step = dec ? 0.5 : 1;
+        qty.value = String(Math.max(0, Math.round(((parseFloat(qty.value) || 0) + d * step) * 100) / 100));
         clearTimeout(timer);
         say('Saving...');
         timer = setTimeout(commit, 700);
@@ -733,6 +760,7 @@
       return [
         h('button', { className: 'step', textContent: '-', onclick: () => bump(-1) }),
         qty,
+        h('span', { className: 'unit', textContent: unit || 'pcs' }),
         h('button', { className: 'step', textContent: '+', onclick: () => bump(1) }),
         h('button', { textContent: 'Save', onclick: () => { clearTimeout(timer); commit(); } })
       ];
@@ -804,9 +832,15 @@
       const drawTitle = () => {
         title.innerHTML = '';
         title.append(h('h3', { textContent: t.name + ' (' + t.id + ')' }));
+        if (t.broken) title.querySelector('h3').append(h('span', { className: 'badge-bad', textContent: 'May sira' }));
       };
       drawTitle();
       card.append(title);
+      if (t.broken) {
+        card.append(h('div', { className: 'flagbar bad' },
+          h('div', { textContent: 'Hindi puwedeng hiramin hangga\'t may sira.' + (t.note ? ' ' + t.note : '') }),
+          h('button', { className: 'primary', textContent: 'Naayos na', onclick: () => act('setCondition', [t.id, 'ok'], r => lookup(t.id, r.msg, true)) })));
+      }
 
       if (!t.location) {
         card.append(h('p', { textContent: 'No location yet. Where is this stored?' }));
@@ -821,7 +855,7 @@
       } else if (t.status !== 'Borrowed') {
         card.append(h('p', { textContent: 'Location: ' + t.location + ' | Available' }));
         const who = h('input', { placeholder: 'Who is borrowing it?' });
-        card.append(who, h('button', {
+        if (!t.broken) card.append(who, h('button', {
           className: 'primary',
           textContent: 'Borrow',
           onclick: () => act('borrowTool', [t.id, who.value], r => lookup(t.id, r.msg, true))
@@ -829,16 +863,24 @@
       } else {
         card.append(h('p', { textContent: 'Borrowed by ' + t.borrower + '. Scan the location QR where it is being returned, or type the location.' }));
         const loc = locInput('Location', t.location);
+        const bad = h('input', { type: 'checkbox', id: 'retBad' });
+        const note = h('input', { placeholder: 'Ano ang sira? (optional)' });
         card.append(
           h('button', { className: 'primary', textContent: 'Scan location QR to return', onclick: () => armRack('return', t.id) }),
           loc,
+          h('label', { className: 'muted', style: 'display:block;margin:6px 0' }, bad, ' May sira ang tool'),
+          note,
           h('button', {
             textContent: 'Return',
-            onclick: () => act('returnTool', [t.id, loc.value], r => lookup(t.id, r.msg, true))
+            onclick: () => act('returnTool', [t.id, loc.value, bad.checked ? 'sira' : 'ok', note.value], r => lookup(t.id, r.msg, true))
           }));
       }
 
       const bar = h('div', { className: 'row' });
+      if (!t.broken) bar.append(h('button', { textContent: 'Mark as sira', onclick: () => {
+        const why = window.prompt('Ano ang sira? (optional)', '');
+        if (why !== null) act('setCondition', [t.id, 'sira', why], r => lookup(t.id, r.msg, true));
+      } }));
       bar.append(
         h('button', {
           textContent: 'Rename',
@@ -877,9 +919,12 @@
       say('');
       card.append(
         h('h3', { textContent: it.name + ' (' + it.id + ')' }),
-        h('p', { textContent: 'Stored at: ' + (it.location || 'no location') + ' | ' + it.type + (it.type === 'Consumable' && it.min ? ' (min ' + it.min + ')' : '') }));
+        h('p', { textContent: 'Stored at: ' + (it.location || 'no location') + ' | ' + it.type + (it.type === 'Consumable' && it.min ? ' (min ' + qtyText(it.min, it.unit) + ')' : '') }));
+      if (it.flagged) card.append(h('div', { className: 'flagbar' },
+        h('div', { textContent: 'Sabi ni ' + (it.flagBy || 'staff') + ': paubos na.' }),
+        h('button', { textContent: 'Clear mark', onclick: () => act('clearFlag', [it.id], res => lookupItem(it.id, res.msg, true)) })));
       const q = h('div', { className: 'row' });
-      q.append(...qtyEditor(it.id, it.qty, res => lookupItem(it.id, res.msg, true)));
+      q.append(...qtyEditor(it.id, it.qty, res => lookupItem(it.id, res.msg, true), it.unit));
       card.append(q);
       if (it.type === 'Consumable') card.append(restockRow(it, res => lookupItem(it.id, res.msg, true)));
       const bar = h('div', { className: 'row' });
@@ -926,8 +971,8 @@
       const draw = () => {
         row.innerHTML = '';
         row.append(
-          h('span', { className: 'nm', textContent: it.name + (it.type === 'Consumable' ? ' (consumable)' : '') }),
-          ...qtyEditor(it.id, it.qty, saved),
+          h('span', { className: 'nm', textContent: it.name + (it.type === 'Consumable' ? ' (consumable)' : '') + (it.flagged ? ' - paubos na raw' : '') }),
+          ...qtyEditor(it.id, it.qty, saved, it.unit),
           h('button', { textContent: 'Edit', onclick: edit }),
           h('button', { textContent: 'Label', onclick: () => { makeItemLabel(it.id, it.name, it.type); say('Label added at the bottom of the page.', true); } }),
           confirmButton('Remove', 'Tap again', () => act('deleteItem', [it.id], saved)));
@@ -935,12 +980,14 @@
       const edit = () => {
         row.innerHTML = '';
         const nm = h('input', { value: it.name, placeholder: 'Item name' });
-        const q = h('input', { type: 'number', min: '0', value: String(it.qty), placeholder: 'Quantity' });
+        const un = unitSelect(it.unit);
+        const q = qtyInput(it.unit, { value: String(it.qty), placeholder: 'Quantity' });
         const loc = locInput('Location (type another to move it)', r.name);
         const tp = typeSelect(it.type);
-        const mn = h('input', { type: 'number', min: '0', value: String(it.min || 0), placeholder: 'Minimum stock (alert)' });
-        row.append(nm, q, loc, tp, h('div', { className: 'muted', textContent: 'Minimum stock: alert when a consumable reaches this' }), mn,
-          h('button', { className: 'primary', textContent: 'Save changes', onclick: () => act('editItem', [it.id, nm.value, q.value, loc.value, tp.value, mn.value], saved) }),
+        const mn = qtyInput(it.unit, { value: String(it.min || 0), placeholder: 'Minimum stock (alert)' });
+        bindUnit(un, q, mn);
+        row.append(nm, q, un, loc, tp, h('div', { className: 'muted', textContent: 'Minimum stock: alert when a consumable reaches this' }), mn,
+          h('button', { className: 'primary', textContent: 'Save changes', onclick: () => act('editItem', [it.id, nm.value, q.value, loc.value, tp.value, mn.value, un.value], saved) }),
           h('button', { textContent: 'Cancel', onclick: draw }));
       };
       draw();
@@ -978,12 +1025,14 @@
 
       card.append(h('h4', { textContent: 'Add an item here' }));
       const nm = h('input', { placeholder: 'Item name' });
-      const q = h('input', { type: 'number', min: '0', placeholder: 'Quantity (default 1)' });
+      const q = qtyInput('pcs', { placeholder: 'Quantity (default 1)' });
+      const un = unitSelect('pcs');
       const tp = typeSelect('Item');
-      const mn = h('input', { type: 'number', min: '0', placeholder: 'Minimum stock (consumables only, optional)' });
-      card.append(nm, q, tp, mn, h('button', {
+      const mn = qtyInput('pcs', { placeholder: 'Minimum stock (consumables only, optional)' });
+      bindUnit(un, q, mn);
+      card.append(nm, h('div', { className: 'row' }, q, un), tp, mn, h('button', {
         textContent: 'Add item',
-        onclick: () => act('addItem', [nm.value, q.value, r.id, tp.value, mn.value], res => openLocation(r.id, res.msg, true))
+        onclick: () => act('addItem', [nm.value, q.value, r.id, tp.value, mn.value, un.value], res => openLocation(r.id, res.msg, true))
       }));
 
       if (r.tools.length) {
@@ -1040,7 +1089,7 @@
       let found = null;
       if (kind === 'item') {
         const it = T.src.items.find(x => x.id.toUpperCase() === id);
-        if (it) found = { kind: 'item', id: it.id, name: it.name, max: it.qty };
+        if (it) found = { kind: 'item', id: it.id, name: it.name, max: it.qty, unit: it.unit };
       } else {
         const t = T.src.tools.find(x => x.id.toUpperCase() === id);
         if (t) {
@@ -1107,8 +1156,8 @@
       let qty = 1;
       if (p.kind === 'item') {
         const qi = $('tQty');
-        qty = qi ? parseInt(qi.value, 10) : p.max;
-        if (!(qty >= 1) || qty > p.max) { say('Quantity must be 1 to ' + p.max + '.', false); return; }
+        qty = qi ? parseFloat(qi.value) : p.max;
+        if (!(qty > 0) || (!isDecUnit(p.unit) && Math.floor(qty) !== qty) || qty > p.max) { say('Quantity must be more than 0, up to ' + p.max + (isDecUnit(p.unit) ? '.' : ' (whole number).'), false); return; }
       }
       say('One moment...');
       callServer('getLocation', destRaw).then(r => {
@@ -1152,7 +1201,7 @@
       // Step 4: confirm
       if (T.pick && T.review) {
         const p = T.pick, rv = T.review;
-        const what = p.kind === 'item' ? rv.qty + ' x ' + p.name : p.name + ' (' + p.id + ')';
+        const what = p.kind === 'item' ? rv.qty + ' ' + (p.unit || 'pcs') + ' of ' + p.name : p.name + ' (' + p.id + ')';
         banner('Move ' + what + ' from ' + T.src.name + ' to ' + rv.destName + '?');
         b.append(
           h('button', { className: 'primary', textContent: 'Confirm move', onclick: confirmMove }),
@@ -1167,8 +1216,8 @@
         box.append(h('div', { textContent: 'Moving: ' + p.name + ' (' + p.id + ')' }));
         if (p.kind === 'item') {
           box.append(
-            h('div', { className: 'muted', textContent: 'How many? (there are ' + p.max + ')' }),
-            h('input', { id: 'tQty', type: 'number', min: '1', max: String(p.max), value: String(p.max), className: 'qty' }));
+            h('div', { className: 'muted', textContent: 'How many? (there are ' + qtyText(p.max, p.unit) + ')' }),
+            qtyInput(p.unit, { id: 'tQty', max: String(p.max), value: String(p.max), className: 'qty' }));
         }
         b.append(box);
         banner('Step 3 of 3: scan the QR of the place you are moving TO, or type its name below.');
@@ -1183,7 +1232,7 @@
       banner('Step 2 of 3: scan the QR of the item, tap it below, or type its name.');
       if (!T.src.items.length && !T.src.tools.length) b.append(h('p', { className: 'muted', textContent: 'Nothing is stored here.' }));
       T.src.items.forEach(it => b.append(h('div', { className: 'row' },
-        h('span', { className: 'nm', textContent: it.name + ' - Qty ' + it.qty }),
+        h('span', { className: 'nm', textContent: it.name + ' - ' + qtyText(it.qty, it.unit) }),
         h('button', { textContent: 'Pick', onclick: () => pickFromSource('item', it.id) }))));
       T.src.tools.forEach(t => b.append(h('div', { className: 'row' },
         h('span', { className: 'nm', textContent: t.name + ' (' + t.id + ') - ' + (t.status === 'Borrowed' ? 'borrowed by ' + t.borrower : 'available') }),
@@ -1220,8 +1269,8 @@
       rows.slice(0, 50).forEach(r => {
         const x = r.x;
         const sub = r.type === 'item'
-          ? (x.location || 'no location') + ' - Qty ' + x.qty
-          : (x.location || 'no location') + ' - ' + (x.status === 'Borrowed' ? 'borrowed by ' + x.borrower : 'available');
+          ? (x.location || 'no location') + ' - ' + qtyText(x.qty, x.unit) + (x.flagged ? ' - paubos na raw' : '')
+          : (x.location || 'no location') + ' - ' + (x.broken ? 'MAY SIRA' : x.status === 'Borrowed' ? 'borrowed by ' + x.borrower : 'available');
         out.append(h('div', { className: 'res row' },
           h('div', { className: 'nm' },
             h('div', { className: 't', textContent: x.name + (r.type === 'tool' ? ' (' + x.id + ')' : '') }),
@@ -1288,7 +1337,7 @@
     }
 
     function actDot(a) {
-      const k = a === 'OUT' ? 'out' : a === 'IN' ? 'in' : a === 'TAKE' ? 'take' : /RESTOCK|LOCATION/.test(a) ? 'add' : /DELETED|UNDO/.test(a) ? 'bad' : '';
+      const k = a === 'OUT' ? 'out' : a === 'IN' ? 'in' : a === 'TAKE' ? 'take' : /RESTOCK|LOCATION/.test(a) ? 'add' : /DELETED|UNDO|DAMAGED/.test(a) ? 'bad' : '';
       return h('i', { className: 'dot ' + k });
     }
 
@@ -1298,7 +1347,7 @@
       return d <= 0 ? 'today' : d === 1 ? '1 day' : d + ' days';
     }
 
-    const ACT_WORDS = { OUT: 'borrowed', IN: 'returned', TAKE: 'took', 'UNDO TAKE': 'undid a take of', 'UNDO OUT': 'undid borrowing', 'UNDO IN': 'undid returning', RESTOCK: 'restocked', LOCATION: 'set the place of', DELETED: 'deleted' };
+    const ACT_WORDS = { OUT: 'borrowed', IN: 'returned', TAKE: 'took', 'UNDO TAKE': 'undid a take of', 'UNDO OUT': 'undid borrowing', 'UNDO IN': 'undid returning', RESTOCK: 'restocked', LOCATION: 'set the place of', DELETED: 'deleted', DAMAGED: 'reported damage on', FIXED: 'fixed' };
 
     function activityLine(r) {
       const a = r.action;
@@ -1347,14 +1396,27 @@
       tiles.append(stockCard);
 
       // Running low (dark card)
+      const flaggedItems = d.items.filter(i => i.flagged && i.qty > 0 && !(i.min > 0 && i.qty <= i.min));
+      const brokenTools = tools.filter(t => t.broken);
       const need = low.concat(none).sort((a, b) => (a.qty / (a.min || 1)) - (b.qty / (b.min || 1))).slice(0, 5);
       const night = h('div', { className: 'card night span2' }, h('h3', { textContent: 'Needs restocking' }));
       if (!need.length) night.append(h('p', { className: 'muted', style: 'margin:10px 0 0', textContent: 'Everything is above its minimum. Nothing to reorder.' }));
       need.forEach(i => night.append(h('div', { className: 'item-row' },
         h('div', { className: 'nm' }, h('b', { textContent: i.name }), h('span', { className: 'muted', textContent: i.location || 'no location' })),
-        h('span', { className: 'pill' + (i.qty === 0 ? ' red' : ''), textContent: i.qty === 0 ? 'Out' : i.qty + ' left (min ' + i.min + ')' }))));
+        h('span', { className: 'pill' + (i.qty === 0 ? ' red' : ''), textContent: i.qty === 0 ? 'Out' : qtyText(i.qty, i.unit) + ' left (min ' + i.min + ')' }))));
+      flaggedItems.forEach(i => night.append(h('div', { className: 'item-row' },
+        h('div', { className: 'nm' }, h('b', { textContent: i.name }), h('span', { className: 'muted', textContent: (i.location || 'no location') + ' - sabi ni ' + (i.flagBy || 'staff') })),
+        h('span', { className: 'pill red', textContent: 'Paubos na raw' }))));
       night.append(h('button', { textContent: 'Open stock', onclick: () => showTab('stock') }));
       tiles.append(night);
+
+      if (brokenTools.length) {
+        const bk = h('div', { className: 'card span2' }, h('h3', { textContent: 'Tool na may sira' }));
+        brokenTools.forEach(t => bk.append(h('div', { className: 'res row' },
+          h('div', { className: 'nm' }, h('div', { className: 't', textContent: t.name }), h('div', { className: 'muted', textContent: t.note || 'May sira' })),
+          h('button', { textContent: 'Open', onclick: () => lookup(t.id) }))));
+        tiles.append(bk);
+      }
 
       // With people
       const people = h('div', { className: 'card span2' }, h('h3', { textContent: 'Tools with people' }));
@@ -1382,8 +1444,8 @@
 
     // ----- Stock tab (consumables) -----
     function restockRow(it, after) {
-      const n = h('input', { type: 'number', min: '1', placeholder: 'Qty to add', className: 'qty', style: 'width:120px' });
-      return h('div', { className: 'row' }, n,
+      const n = qtyInput(it.unit, { placeholder: 'Qty to add', className: 'qty', style: 'width:120px' });
+      return h('div', { className: 'row' }, n, h('span', { className: 'unit', textContent: it.unit || 'pcs' }),
         h('button', { className: 'primary', textContent: 'Restock (+)', onclick: () => act('restock', [it.id, n.value, 'restock'], after) }));
     }
 
@@ -1406,7 +1468,7 @@
       if (lows.length) {
         low.append(h('h4', { textContent: 'Low stock (' + lows.length + ')' }));
         lows.forEach(i => low.append(h('div', { className: 'low' },
-          h('strong', { textContent: i.name }), ' - ' + i.qty + ' left (min ' + i.min + ') at ' + (i.location || 'no location'))));
+          h('strong', { textContent: i.name }), ' - ' + qtyText(i.qty, i.unit) + ' left (min ' + i.min + ') at ' + (i.location || 'no location') + (i.flagged ? ' - paubos na raw' : ''))));
       }
       const words = $('sq').value.toLowerCase().split(/\s+/).filter(Boolean);
       const rows = all.filter(i => words.every(w => (i.name + ' ' + i.location).toLowerCase().includes(w)));
@@ -1417,7 +1479,7 @@
         const top = h('div', { className: 'row' },
           h('div', { className: 'nm' },
             h('div', { className: 't', textContent: i.name }),
-            h('div', { className: 'muted', textContent: (i.location || 'no location') + ' - Qty ' + i.qty + (i.min ? ' (min ' + i.min + ')' : '') })),
+            h('div', { className: 'muted', textContent: (i.location || 'no location') + ' - ' + qtyText(i.qty, i.unit) + (i.min ? ' (min ' + i.min + ')' : '') + (i.flagged ? ' - paubos na raw' : '') })),
           h('button', { textContent: 'Open', onclick: () => lookupItem(i.id) }));
         r.append(top, restockRow(i, res => loadStockTab(res.msg)));
         out.append(r);
@@ -1435,12 +1497,12 @@
           const left = x.daysLeft === null ? 'no use in this period' : 'about ' + x.daysLeft + ' days left';
           out.append(h('div', { className: 'res' },
             h('div', { className: 't', textContent: x.name + ' (' + (x.location || 'no location') + ')' }),
-            h('div', { className: 'muted', textContent: 'Taken: ' + x.taken + ' in ' + r.days + ' days (' + x.perWeek + ' per week, ' + x.takes + ' times)' }),
-            h('div', { className: 'muted', textContent: 'Now: ' + x.qty + (x.min ? ' (min ' + x.min + ')' : '') + ' - ' + left })));
+            h('div', { className: 'muted', textContent: 'Taken: ' + qtyText(x.taken, x.unit) + ' in ' + r.days + ' days (' + x.perWeek + ' per week, ' + x.takes + ' times)' }),
+            h('div', { className: 'muted', textContent: 'Now: ' + qtyText(x.qty, x.unit) + (x.min ? ' (min ' + x.min + ')' : '') + ' - ' + left })));
         });
         if (r.shrink.length) {
           out.append(h('h4', { textContent: 'Missing at count' }));
-          r.shrink.forEach(x => out.append(h('div', { className: 'low' }, h('strong', { textContent: x.name }), ' - ' + x.lost + ' missing found when counting')));
+          r.shrink.forEach(x => out.append(h('div', { className: 'low' }, h('strong', { textContent: x.name }), ' - ' + qtyText(x.lost, x.unit) + ' missing found when counting')));
         }
       }).catch(fail);
     }
@@ -1470,9 +1532,9 @@
       b.append(h('p', { className: 'muted', textContent: 'Type what you actually counted. Leave blank to skip an item.' }));
       const inputs = {};
       r.items.forEach(it => {
-        const inp = h('input', { type: 'number', min: '0', placeholder: 'Counted', className: 'qty', value: C.vals[it.id] || '' });
+        const inp = qtyInput(it.unit, { placeholder: 'Counted', className: 'qty', value: C.vals[it.id] || '' });
         inputs[it.id] = inp;
-        b.append(h('div', { className: 'row' }, h('span', { className: 'nm', textContent: it.name + ' (listed: ' + it.qty + ')' }), inp));
+        b.append(h('div', { className: 'row' }, h('span', { className: 'nm', textContent: it.name + ' (listed: ' + qtyText(it.qty, it.unit) + ')' }), inp));
       });
       b.append(h('button', { className: 'primary', textContent: 'Review', onclick: () => {
         const pairs = [];
@@ -1481,7 +1543,7 @@
           C.vals[it.id] = raw;
           if (raw === '') continue;
           const n = Number(raw);
-          if (!(n >= 0) || Math.floor(n) !== n) { say(it.name + ': counted must be a whole number, 0 or more.', false); return; }
+          if (!(n >= 0) || (!isDecUnit(it.unit) && Math.floor(n) !== n) || Math.abs(n * 100 - Math.round(n * 100)) > 1e-7) { say(it.name + ': counted must be ' + (isDecUnit(it.unit) ? 'a number (up to 2 decimals)' : 'a whole number') + ', 0 or more.', false); return; }
           pairs.push([it.id, n]);
         }
         reviewCount(pairs);
@@ -1502,7 +1564,7 @@
       }
       diffs.forEach(p => {
         const it = byId[p[0]], d = p[1] - it.qty;
-        b.append(h('div', { className: 'low' }, h('strong', { textContent: it.name }), ': ' + it.qty + ' -> ' + p[1] + ' (' + (d > 0 ? '+' : '') + d + ')'));
+        b.append(h('div', { className: 'low' }, h('strong', { textContent: it.name }), ': ' + it.qty + ' -> ' + p[1] + ' ' + (it.unit || 'pcs') + ' (' + (d > 0 ? '+' : '') + Math.round(d * 100) / 100 + ')'));
       });
       b.append(
         h('button', { className: 'primary', textContent: 'Apply ' + diffs.length + ' change(s)', onclick: () => act('applyCount', [diffs], r => {
@@ -1574,7 +1636,7 @@
         const draw = () => {
           row.innerHTML = '';
           row.append(
-            h('span', { className: 'nm', textContent: t.name + ' (' + t.id + ') - ' + where }),
+            h('span', { className: 'nm', textContent: t.name + ' (' + t.id + ') - ' + where + (t.broken ? ' - MAY SIRA' : '') }),
             h('button', { textContent: 'Open', onclick: () => lookup(t.id) }),
             h('button', { textContent: 'Rename', onclick: () => editNameUi(row, t.name, draw, v => act('renameTool', [t.id, v], refreshManage)) }),
             h('button', { textContent: 'Label', onclick: () => { makeLabel(t.id, t.name); say('Label added at the bottom of the page.', true); } }),
@@ -1591,7 +1653,7 @@
       if (!list.length) manage.append(h('p', { className: 'muted', textContent: 'No items yet. Open a location to add items.' }));
       list.forEach(it => {
         manage.append(h('div', { className: 'row' },
-          h('span', { className: 'nm', textContent: it.name + ' (' + it.id + ') - ' + (it.location || 'no location') + ' - Qty ' + it.qty + (it.type === 'Consumable' ? ' - consumable' : '') }),
+          h('span', { className: 'nm', textContent: it.name + ' (' + it.id + ') - ' + (it.location || 'no location') + ' - ' + qtyText(it.qty, it.unit) + (it.type === 'Consumable' ? ' - consumable' : '') + (it.flagged ? ' - paubos na raw' : '') }),
           h('button', { textContent: 'Open', onclick: () => lookupItem(it.id) }),
           h('button', { textContent: 'Label', onclick: () => { makeItemLabel(it.id, it.name, it.type); say('Label added at the bottom of the page.', true); } })));
       });
